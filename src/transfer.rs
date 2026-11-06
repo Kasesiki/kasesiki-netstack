@@ -91,6 +91,7 @@ impl Drop for Writer {
 pub fn transfer(heap_size: usize) -> (Writer, Reader) {
     //0x3FFF * 20
     let rb = ringbuf::HeapRb::new(heap_size);
+    
     let (w, r) = rb.split();
     let recvwaker = Arc::new(AtomicWaker::new());
     let sendwaker = Arc::new(AtomicWaker::new());

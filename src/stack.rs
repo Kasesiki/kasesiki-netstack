@@ -81,8 +81,8 @@ impl Default for StackBuilder {
     fn default() -> Self {
         Self {
             tcp_buffer_max: 128,
-            tcp_buffer_window: 0x3FFF * 20,
-            _udp_buffer_window: 0x3FFF * 20,
+            tcp_buffer_window: 0x3FFF * 10,
+            _udp_buffer_window: 0x3FFF * 10,
             mtu: 1500,
         }
     }

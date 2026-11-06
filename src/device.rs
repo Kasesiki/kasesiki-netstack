@@ -14,7 +14,7 @@ pub struct VirtualDevice {
 
 impl VirtualDevice {
     pub fn new(stack_tx: UnboundedSender<Bytes>, mtu: usize) -> (Self, Sender<Bytes>) {
-        let (iface_ingress_tx, iface_ingress_rx) = futures::channel::mpsc::channel(10);
+        let (iface_ingress_tx, iface_ingress_rx) = futures::channel::mpsc::channel(48);
         (
             Self {
                 in_buf: iface_ingress_rx,

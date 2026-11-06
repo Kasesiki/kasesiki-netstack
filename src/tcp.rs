@@ -194,7 +194,6 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         let timestamp = Instant::now();
         self.iface.poll(timestamp);
         let (sockets, socketset, removesockets) = self.rebain();
-        let normalstate = [State::SynReceived, State::Established];
         for (handle, (send_tx, recv_rx)) in sockets.iter_mut() {
             let socket: &mut smoltcp::socket::tcp::Socket = socketset.get_mut(*handle);
 
@@ -202,7 +201,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
                 removesockets.push(*handle);
                 continue;
             }
-            if !normalstate.contains(&socket.state()) {
+            if socket.state() != State::SynReceived && socket.state() != State::Established {
                 send_tx.closed.store(true, Relaxed);
                 send_tx.wake();
                 removesockets.push(*handle);
@@ -210,6 +209,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
             }
 
             if socket.can_recv() {
+                
                 if let Err(_) = socket.recv(|buf| {
                     let n = send_tx.inner.push_slice(buf);
                     send_tx.wake();
@@ -374,7 +374,7 @@ impl AsyncWrite for TcpStream {
         self: std::pin::Pin<&mut Self>,
         _cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        self.send_ch.closed.load(Relaxed);
+        self.send_ch.closed.store(true, Relaxed);
         Ready(Ok(()))
     }
 }
