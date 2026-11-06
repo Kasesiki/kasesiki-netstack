@@ -16,8 +16,7 @@ use futures::{channel::mpsc::UnboundedSender, task::AtomicWaker};
 use smoltcp::wire::{IpProtocol, IpVersion, Ipv4Packet, Ipv6Packet};
 
 use crate::{
-    device::VirtualDevice,
-    tcp::{TcpListener, Timer},
+    Duration, device::VirtualDevice, tcp::{TcpListener, Timer},
 };
 
 pub struct StackBuilder {
@@ -26,6 +25,7 @@ pub struct StackBuilder {
     _udp_buffer_window: usize,
     // Concurrent TCP Connections
     tcp_buffer_max: usize,
+    timeout: Option<Duration>,
     mtu: u16,
 }
 
@@ -40,8 +40,13 @@ impl StackBuilder {
             tcp_buffer_max,
             tcp_buffer_window,
             _udp_buffer_window,
+            timeout: None,
             mtu,
         }
+    }
+
+    pub fn timeout(&mut self, duration: Option<Duration>) {
+        self.timeout = duration;
     }
 
     pub fn build<T: Future + Timer + Unpin>(
@@ -71,6 +76,7 @@ impl StackBuilder {
                 self.tcp_buffer_window,
                 handle_tx,
                 ref_waker,
+                self.timeout,
                 timer,
             )?,
         ))
@@ -83,6 +89,7 @@ impl Default for StackBuilder {
             tcp_buffer_max: 128,
             tcp_buffer_window: 0x3FFF * 10,
             _udp_buffer_window: 0x3FFF * 10,
+            timeout: None,
             mtu: 1500,
         }
     }

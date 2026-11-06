@@ -103,6 +103,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         tcp_buffer_window: usize,
         smoltcp_tx: Sender<Bytes>,
         ref_waker: Arc<AtomicWaker>,
+        timeout: Option<Duration>,
         timer: T,
     ) -> std::io::Result<Self>
     where
@@ -117,7 +118,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
                 SocketBuffer::new(vec![0u8; tcp_buffer_window]),
             );
             socket.set_keep_alive(Some(Duration::from_secs(28)));
-            socket.set_timeout(Some(Duration::from_secs(7200)));
+            socket.set_timeout(Some(timeout.unwrap_or(Duration::from_secs(600))));
             handles.push(socket);
         }
         Ok(TcpListener {
