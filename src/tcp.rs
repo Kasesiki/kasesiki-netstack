@@ -1,9 +1,5 @@
 use std::{
-    collections::HashMap,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    pin::{Pin, pin},
-    sync::{Arc, atomic::Ordering::Relaxed},
-    task::{
+    collections::HashMap, net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr}, pin::{Pin, pin}, sync::{Arc, atomic::Ordering::Relaxed}, task::{
         Poll::{Pending, Ready},
         ready,
     },
@@ -93,6 +89,7 @@ pub struct TcpListener<T> {
     polled: T,
     ref_waker: Arc<AtomicWaker>,
     ded_handle: Vec<smoltcp::socket::tcp::Socket<'static>>,
+    filter_fn: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send>>,
 }
 
 impl<T: Timer + Future + Unpin> TcpListener<T> {
@@ -136,6 +133,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
             removesocket: vec![],
             ref_waker,
             ded_handle: handles,
+            filter_fn: None
         })
     }
 
@@ -272,6 +270,10 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         let initpacket = packet.syn() && !packet.ack();
 
         let initdata = if initpacket {
+            if let Some(f) = &self.filter_fn && !f(dst_addr, packet.dst_port()) {
+                cx.waker().wake_by_ref();
+                return Pending;
+            }
             if let Some(socket) = self.ded_handle.pop() {
                 let srcaddr = SocketAddr::new(src_addr, packet.src_port());
                 let dstaddr = SocketAddr::new(dst_addr, packet.dst_port());

@@ -40,7 +40,9 @@ async fn main() -> std::io::Result<()> {
     let s = sleep(Instant::now().elapsed());
 
     let (stack, mut _tcplistener) =
-        StackBuilder::default().build(waker.clone(), Timer { inner: Box::pin(s) })?;
+        StackBuilder::default().timeout(None).filter_fn(Some(Box::new(|_addr, _port| {
+            true
+        }))).build(waker.clone(), Timer { inner: Box::pin(s) })?;
 
     let mut cfg = tun2::Configuration::default();
     cfg.layer(tun2::Layer::L3);

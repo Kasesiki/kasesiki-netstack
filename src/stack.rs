@@ -27,6 +27,7 @@ pub struct StackBuilder {
     tcp_buffer_max: usize,
     timeout: Option<Duration>,
     mtu: u16,
+    filter: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send>>,
 }
 
 impl StackBuilder {
@@ -42,11 +43,18 @@ impl StackBuilder {
             _udp_buffer_window,
             timeout: None,
             mtu,
+            filter: None,
         }
     }
 
-    pub fn timeout(&mut self, duration: Option<Duration>) {
+    pub fn timeout(mut self, duration: Option<Duration>) -> StackBuilder {
         self.timeout = duration;
+        self
+    }
+
+    pub fn filter_fn(mut self, f: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send>>) -> StackBuilder {
+        self.filter = f;
+        self
     }
 
     pub fn build<T: Future + Timer + Unpin>(
@@ -91,6 +99,7 @@ impl Default for StackBuilder {
             _udp_buffer_window: 0x3FFF * 10,
             timeout: None,
             mtu: 1500,
+            filter: None,
         }
     }
 }
