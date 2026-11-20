@@ -86,6 +86,7 @@ impl StackBuilder {
                 ref_waker,
                 self.timeout,
                 timer,
+                self.filter
             )?,
         ))
     }

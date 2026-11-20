@@ -102,6 +102,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         ref_waker: Arc<AtomicWaker>,
         timeout: Option<Duration>,
         timer: T,
+        filter_fn: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send>>,
     ) -> std::io::Result<Self>
     where
         T: Timer + Future,
@@ -133,7 +134,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
             removesocket: vec![],
             ref_waker,
             ded_handle: handles,
-            filter_fn: None
+            filter_fn
         })
     }
 
