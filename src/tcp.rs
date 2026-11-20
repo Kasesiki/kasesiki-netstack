@@ -271,7 +271,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         let initpacket = packet.syn() && !packet.ack();
 
         let initdata = if initpacket {
-            if let Some(f) = &self.filter_fn && !f(dst_addr, packet.dst_port()) {
+            if let Some(f) = &self.filter_fn && !f(src_addr, packet.dst_port()) {
                 cx.waker().wake_by_ref();
                 return Pending;
             }
