@@ -268,6 +268,12 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         let Ok(packet) = TcpPacket::new_checked(&frame[range]) else {
             panic!()
         };
+
+        // zero port filter
+        if packet.dst_port() == 0 {
+            cx.waker().wake_by_ref();
+            return Pending;
+        }
         let initpacket = packet.syn() && !packet.ack();
 
         let initdata = if initpacket {
