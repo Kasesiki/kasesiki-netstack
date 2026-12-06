@@ -1,15 +1,11 @@
 use std::{
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
-    pin::Pin,
-    sync::Arc,
+    collections::HashMap, net::{Ipv4Addr, SocketAddr, SocketAddrV4}, pin::Pin, sync::Arc, time::Duration,
 };
 
 use futures::{SinkExt, StreamExt, task::AtomicWaker};
 use kasesiki_netstack::{stack::StackBuilder, tcp};
 use tokio::{
-    io::copy_bidirectional,
-    net::{TcpSocket, TcpStream},
-    time::{Instant, Sleep, sleep},
+    io::copy_bidirectional, net::{TcpSocket, TcpStream, UdpSocket}, sync::mpsc::{self, UnboundedSender}, time::{Instant, Sleep, sleep},
 };
 
 pub struct Timer {
@@ -39,10 +35,11 @@ async fn main() -> std::io::Result<()> {
     let waker = Arc::new(AtomicWaker::new());
     let s = sleep(Instant::now().elapsed());
 
-    let (stack, mut _tcplistener) =
-        StackBuilder::default().timeout(None).filter_fn(Some(Box::new(|_addr, _port| {
-            true
-        }))).build(waker.clone(), Timer { inner: Box::pin(s) })?;
+    let (stack, mut tcplistener, Some(udpsocket)) = StackBuilder::default()
+        .timeout(None)
+        .set_enable_udp(true)
+        .filter_fn(Some(Box::new(|_addr, _port| true)))
+        .build(waker.clone(), Timer { inner: Box::pin(s) })? else { panic!() };
 
     let mut cfg = tun2::Configuration::default();
     cfg.layer(tun2::Layer::L3);
@@ -82,7 +79,7 @@ async fn main() -> std::io::Result<()> {
     });
 
     tokio::spawn(async move {
-        while let Some((mut stream, src, dst)) = _tcplistener.next().await {
+        while let Some((mut stream, src, dst)) = tcplistener.next().await {
             tokio::spawn(async move {
                 println!("new tcp connection: {:?} => {:?}", src, dst);
                 match new_tcp_stream(dst).await {
@@ -95,6 +92,56 @@ async fn main() -> std::io::Result<()> {
                     ),
                 }
             });
+        }
+    });
+
+    tokio::spawn(async move {
+        let (mut read, write) = udpsocket.split();
+        let mut routetable: HashMap<(SocketAddr, SocketAddr), UnboundedSender<Vec<u8>>> = HashMap::new();
+
+        while let Some((payload, src, dst)) = read.next().await {
+            println!("udp payload len: {}, src: {}, dst: {}", payload.len(), src, dst);
+            
+            if let Some(tx) = routetable.get(&(src, dst)) {
+                if !tx.is_closed() {
+                    tx.send(payload).unwrap();
+                    routetable.remove(&(src, dst));
+                }
+            } else {
+
+                let mut tmp_write = write.clone();
+
+                let (w, mut r) = mpsc::unbounded_channel();
+                routetable.insert((src, dst), w);
+
+                tokio::spawn(async move {
+                    let real_dst = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), dst.port()));
+                    let socket = UdpSocket::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 0))).await.unwrap();
+                    socket.connect(real_dst).await.unwrap();
+                    socket.send(&payload).await.unwrap();
+
+                    let mut buf = [0u8; 1500];
+                    
+                    loop {
+                        tokio::select! {
+                            _ = async {
+                                while let Some(x) = r.recv().await {
+                                    socket.send(&x).await.unwrap();
+                                }
+                            } => {}
+                            Ok(size) = socket.recv(&mut buf) => {
+                                let e = tmp_write.send((buf[..size].to_vec(), dst, src)).await;
+                                if let Err(e) = e {
+                                    println!("udp error: {e}");
+                                }
+                            }
+                            _ = tokio::time::sleep(Duration::from_secs(28)) => break
+                        };
+                    }
+                });
+            }
+            
+
         }
     });
 

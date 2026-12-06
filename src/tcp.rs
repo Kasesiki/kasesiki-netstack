@@ -1,7 +1,6 @@
 use std::{
-    collections::HashMap, net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr}, pin::{Pin, pin}, sync::{Arc, atomic::Ordering::Relaxed}, task::{
-        Poll::{Pending, Ready},
-        ready,
+    collections::HashMap, net::{Ipv4Addr, Ipv6Addr, SocketAddr}, pin::{Pin, pin}, sync::{Arc, atomic::Ordering::Relaxed}, task::{
+        Poll::{self, Pending, Ready}, ready,
     },
 };
 
@@ -21,10 +20,7 @@ use smoltcp::{
 };
 
 use crate::{
-    Duration,
-    device::VirtualDevice,
-    stack::IpPacket,
-    transfer::{self, Reader, Writer},
+    Duration, device::VirtualDevice, stack::{FilterType, IpPacket}, transfer::{self, Reader, Writer},
 };
 
 struct Iface {
@@ -89,7 +85,7 @@ pub struct TcpListener<T> {
     polled: T,
     ref_waker: Arc<AtomicWaker>,
     ded_handle: Vec<smoltcp::socket::tcp::Socket<'static>>,
-    filter_fn: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send>>,
+    filter_fn: FilterType,
 }
 
 impl<T: Timer + Future + Unpin> TcpListener<T> {
@@ -102,7 +98,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         ref_waker: Arc<AtomicWaker>,
         timeout: Option<Duration>,
         timer: T,
-        filter_fn: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send>>,
+        filter_fn: FilterType,
     ) -> std::io::Result<Self>
     where
         T: Timer + Future,
@@ -134,7 +130,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
             removesocket: vec![],
             ref_waker,
             ded_handle: handles,
-            filter_fn
+            filter_fn,
         })
     }
 
@@ -209,7 +205,6 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
             }
 
             if socket.can_recv() {
-                
                 if let Err(_) = socket.recv(|buf| {
                     let n = send_tx.inner.push_slice(buf);
                     send_tx.wake();
@@ -256,7 +251,7 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<(TcpStream, SocketAddr, SocketAddr)>> {
         let Ok(a) = ready!(pin!(self.tcp_rx.recv()).poll(cx)) else {
-            panic!()
+            return Poll::Ready(None);
         };
 
         let src_addr = a.src_addr();
@@ -266,7 +261,8 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         let frame = a.take();
 
         let Ok(packet) = TcpPacket::new_checked(&frame[range]) else {
-            panic!()
+            cx.waker().wake_by_ref();
+            return Pending;
         };
 
         // zero port filter
@@ -277,7 +273,9 @@ impl<T: Timer + Future + Unpin> TcpListener<T> {
         let initpacket = packet.syn() && !packet.ack();
 
         let initdata = if initpacket {
-            if let Some(f) = &self.filter_fn && !f(src_addr, packet.dst_port()) {
+            if let Some(f) = &self.filter_fn
+                && !f(src_addr, packet.dst_port())
+            {
                 cx.waker().wake_by_ref();
                 return Pending;
             }

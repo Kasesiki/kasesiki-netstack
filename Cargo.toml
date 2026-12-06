@@ -1,6 +1,6 @@
 [package]
 name = "kasesiki-netstack"
-version = "0.1.5"
+version = "0.2.0"
 edition = "2024"
 authors = ["kasesiki <shizheqwq@gmail.com>"]
 description = """A netstack for the special purpose of turning packets from/to a TUN interface into TCP streams and UDP packets. It uses smoltcp-rs as the backend netstack."""
@@ -20,6 +20,7 @@ categories = ["network-programming"]
 
 [dependencies]
 bytes = "1.12.1"
+etherparse = "0.21.1"
 futures = { version = "0.3.34", default-features = false, features = ["alloc", "std"] }
 ringbuf = "0.5.3"
 tokio = { version = "1.53", default-features = false, optional = true }

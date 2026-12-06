@@ -16,35 +16,42 @@ use futures::{channel::mpsc::UnboundedSender, task::AtomicWaker};
 use smoltcp::wire::{IpProtocol, IpVersion, Ipv4Packet, Ipv6Packet};
 
 use crate::{
-    Duration, device::VirtualDevice, tcp::{TcpListener, Timer},
+    Duration, device::VirtualDevice, tcp::{TcpListener, Timer}, udp::UdpSocket,
 };
+
+pub type FilterType = Option<Arc<Box<dyn Fn(IpAddr, u16) -> bool + Send + Sync>>>;
 
 pub struct StackBuilder {
     // bandwidth = buffer_window / rtt
     tcp_buffer_window: usize,
-    _udp_buffer_window: usize,
     // Concurrent TCP Connections
     tcp_buffer_max: usize,
+    enable_udp: bool,
     timeout: Option<Duration>,
     mtu: u16,
-    filter: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send>>,
+    filter: FilterType,
 }
 
 impl StackBuilder {
     pub fn new(
         tcp_buffer_max: usize,
         tcp_buffer_window: usize,
-        _udp_buffer_window: usize,
+        enable_udp: bool,
         mtu: u16,
     ) -> Self {
         Self {
             tcp_buffer_max,
             tcp_buffer_window,
-            _udp_buffer_window,
             timeout: None,
+            enable_udp,
             mtu,
             filter: None,
         }
+    }
+
+    pub fn set_enable_udp(mut self, enable: bool) -> StackBuilder {
+        self.enable_udp = enable;
+        self
     }
 
     pub fn timeout(mut self, duration: Option<Duration>) -> StackBuilder {
@@ -52,8 +59,10 @@ impl StackBuilder {
         self
     }
 
-    pub fn filter_fn(mut self, f: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send>>) -> StackBuilder {
-        self.filter = f;
+    pub fn filter_fn(mut self, f: Option<Box<dyn Fn(IpAddr, u16) -> bool + Send + Sync>>) -> StackBuilder {
+        if let Some(f) = f {
+            self.filter = Some(Arc::new(f));
+        }
         self
     }
 
@@ -61,12 +70,22 @@ impl StackBuilder {
         self,
         ref_waker: Arc<AtomicWaker>,
         timer: T,
-    ) -> std::io::Result<(Stack, TcpListener<T>)> {
+    ) -> std::io::Result<(Stack, TcpListener<T>, Option<UdpSocket>)> {
         // 传入frame
         let (stack_tx, stack_rx) = mpsc::unbounded();
 
         let (tcp_tx, tcp_rx) = mpsc::unbounded();
-        let (udp_tx, _udp_rx) = mpsc::unbounded();
+        let (udp_tx, udpsocket) = if self.enable_udp {
+            let (udp_tx, udp_rx) = mpsc::unbounded();
+            let filter = if let Some(ref f) = self.filter {
+                Some(f.clone())
+            } else {
+                None
+            };
+            (Some(udp_tx), Some(UdpSocket::new(udp_rx, stack_tx.clone(), filter)))
+        } else {
+            (None, None)
+        };
 
         let (device, handle_tx) = VirtualDevice::new(stack_tx, self.mtu.into());
 
@@ -75,7 +94,7 @@ impl StackBuilder {
                 sink_buf: None,
                 stack_rx: Box::pin(stack_rx),
                 tcp_tx,
-                _udp_tx: udp_tx,
+                udp_tx,
             },
             TcpListener::new(
                 device,
@@ -88,6 +107,7 @@ impl StackBuilder {
                 timer,
                 self.filter
             )?,
+            udpsocket
         ))
     }
 }
@@ -97,8 +117,8 @@ impl Default for StackBuilder {
         Self {
             tcp_buffer_max: 128,
             tcp_buffer_window: 0x3FFF * 10,
-            _udp_buffer_window: 0x3FFF * 10,
             timeout: None,
+            enable_udp: false,
             mtu: 1500,
             filter: None,
         }
@@ -154,7 +174,7 @@ pub struct Stack {
     sink_buf: Option<IpPacket<Bytes>>,
     stack_rx: Pin<Box<UnboundedReceiver<Bytes>>>,
     tcp_tx: UnboundedSender<IpPacket<bytes::Bytes>>,
-    _udp_tx: UnboundedSender<IpPacket<bytes::Bytes>>,
+    udp_tx: Option<UnboundedSender<IpPacket<bytes::Bytes>>>,
 }
 
 impl Stack {
@@ -168,7 +188,9 @@ impl Stack {
         };
         let tx = match proto.protocol() {
             IpProtocol::Tcp => &mut self.tcp_tx,
-            //IpProtocol::Udp => &mut self.udp_tx,
+            IpProtocol::Udp => if let Some(udp_tx) = &mut self.udp_tx {udp_tx} else {
+                return std::task::Poll::Ready(Ok(()));
+            },
             _ => {
                 //println!("ignore unknown protocol: {a}");
                 return std::task::Poll::Ready(Ok(()));
@@ -239,6 +261,6 @@ impl Stream for Stack {
         mut self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
-        Ready(ready!(self.stack_rx.as_mut().poll_next(cx)))
+        self.stack_rx.as_mut().poll_next(cx)
     }
 }
